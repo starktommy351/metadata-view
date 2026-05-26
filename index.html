@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Advanced Metadata & File Viewer</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js"></script>
+</head>
+<body class="bg-gray-50 text-gray-800 min-h-screen flex flex-col">
+
+    <header class="bg-indigo-600 text-white shadow-md py-6 px-8">
+        <div class="max-w-7xl mx-auto flex justify-between items-center">
+            <h1 class="text-2xl font-bold tracking-tight">MetaView Studio</h1>
+            <p class="text-indigo-200 text-sm">Supports: PDF, CSV, Images (PNG/JPG)</p>
+        </div>
+    </header>
+
+    <main class="flex-1 max-w-7xl w-full mx-auto p-6 grid grid-cols-1 lg:grid-cols-3 gap-6">
+        
+        <div class="lg:col-span-1 space-y-6">
+            <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
+                <h2 class="text-lg font-semibold mb-4 text-gray-700">Upload File</h2>
+                <div id="dropzone" class="border-2 border-dashed border-gray-300 rounded-lg p-6 text-center cursor-pointer hover:border-indigo-500 transition-colors">
+                    <input type="file" id="fileInput" class="hidden" accept=".pdf,.csv,.png,.jpg,.jpeg">
+                    <svg class="mx-auto h-12 w-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/>
+                    </svg>
+                    <p class="mt-2 text-sm text-gray-600">Click to upload or drag & drop</p>
+                    <p class="text-xs text-gray-400 mt-1">PDF, CSV, or Images</p>
+                </div>
+            </div>
+
+            <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
+                <h2 class="text-lg font-semibold mb-4 text-gray-700">File Metadata</h2>
+                <div id="metaContent" class="text-sm space-y-3 text-gray-500 italic">
+                    Select a file to extract metadata...
+                </div>
+            </div>
+        </div>
+
+        <div class="lg:col-span-2 flex flex-col bg-white rounded-xl shadow-sm border border-gray-100 p-6">
+            <h2 class="text-lg font-semibold mb-4 text-gray-700">File Preview</h2>
+            <div id="previewContainer" class="flex-1 min-h-[400px] border border-gray-100 rounded-lg p-4 bg-gray-50 flex items-center justify-center overflow-auto">
+                <p id="previewPlaceholder" class="text-gray-400 italic">No file loaded yet</p>
+                
+                <canvas id="pdfCanvas" class="hidden shadow-md max-w-full"></canvas>
+                <img id="imagePreview" class="hidden max-max-w-full max-h-[500px] rounded shadow-md" alt="Preview">
+                <div id="csvPreviewTable" class="hidden w-full overflow-x-auto text-sm text-left"></div>
+            </div>
+        </div>
+
+    </main>
+
+    <footer class="bg-gray-100 border-t border-gray-200 py-4 text-center text-xs text-gray-500">
+        Local Browser-Based Processing. Your files are never uploaded to a server.
+    </footer>
+
+    <script>
+        // Initialize PDF.js worker
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.worker.min.js';
+
+        const dropzone = document.getElementById('dropzone');
+        const fileInput = document.getElementById('fileInput');
+        const metaContent = document.getElementById('metaContent');
+        const previewPlaceholder = document.getElementById('previewPlaceholder');
+        
+        // Preview elements
+        const pdfCanvas = document.getElementById('pdfCanvas');
+        const imagePreview = document.getElementById('imagePreview');
+        const csvPreviewTable = document.getElementById('csvPreviewTable');
+
+        // Drag and drop event listeners
+        dropzone.addEventListener('click', () => fileInput.click());
+        dropzone.addEventListener('dragover', (e) => { e.preventDefault(); dropzone.classList.add('border-indigo-500'); });
+        dropzone.addEventListener('dragleave', () => dropzone.classList.remove('border-indigo-500'));
+        dropzone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropzone.classList.remove('border-indigo-500');
+            if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+        });
+        fileInput.addEventListener('change', (e) => {
+            if (e.target.files.length) handleFile(e.target.files[0]);
+        });
+
+        // Core Handler
+        function handleFile(file) {
+            resetPreview();
+            
+            // 1. Core System Metadata (Available for all files)
+            const baseMeta = {
+                "File Name": file.name,
+                "File Size": (file.size / 1024).toFixed(2) + " KB",
+                "MIME Type": file.type || "Unknown",
+                "Last Modified": new Date(file.lastModified).toLocaleString()
+            };
+
+            // 2. Route based on file type
+            if (file.type === "application/pdf" || file.name.endsWith('.pdf')) {
+                processPDF(file, baseMeta);
+            } else if (file.type === "text/csv" || file.name.endsWith('.csv')) {
+                processCSV(file, baseMeta);
+            } else if (file.type.startsWith('image/')) {
+                processImage(file, baseMeta);
+            } else {
+                renderMetadata(baseMeta);
+                previewPlaceholder.textContent = "Preview not supported for this file type.";
+                previewPlaceholder.classList.remove('hidden');
+            }
+        }
+
+        // Reset display states
+        function resetPreview() {
+            previewPlaceholder.classList.add('hidden');
+            pdfCanvas.classList.add('hidden');
+            imagePreview.classList.add('hidden');
+            csvPreviewTable.classList.add('hidden');
+            csvPreviewTable.innerHTML = '';
+        }
+
+        // Render Metadata Key-Value pairs nicely
+        function renderMetadata(metaObj) {
+            metaContent.innerHTML = "";
+            const container = document.createElement('div');
+            container.className = "space-y-3";
+            
+            for (const [key, value] of Object.entries(metaObj)) {
+                const item = document.createElement('div');
+                item.className = "flex justify-between border-b border-gray-100 pb-1";
+                item.innerHTML = `<span class="font-medium text-gray-600">${key}:</span> <span class="text-gray-900 break-all pl-2 text-right">${value}</span>`;
+                container.appendChild(item);
+            }
+            metaContent.appendChild(container);
+        }
+
+        // PDF Processing
+        function processPDF(file, meta) {
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const typedarray = new Uint8Array(e.target.result);
+                
+                pdfjsLib.getDocument(typedarray).promise.then(pdf => {
+                    // Update metadata with PDF specific attributes
+                    meta["Total Pages"] = pdf.numPages;
+                    
+                    pdf.getMetadata().then(data => {
+                        if(data.info) {
+                            meta["Title"] = data.info.Title || "N/A";
+                            meta["Author"] = data.info.Author || "N/A";
+                            meta["Creator/Software"] = data.info.Creator || "N/A";
+                            meta["PDF Version"] = data.info.PDFFormatVersion || "N/A";
+                        }
+                        renderMetadata(meta);
+                    }).catch(() => renderMetadata(meta));
+
+                    // Render First Page Preview
+                    pdf.getPage(1).then(page => {
+                        const viewport = page.getViewport({ scale: 1.5 });
+                        const context = pdfCanvas.getContext('2d');
+                        pdfCanvas.height = viewport.height;
+                        pdfCanvas.width = viewport.width;
+                        pdfCanvas.classList.remove('hidden');
+
+                        page.render({ canvasContext: context, viewport: viewport });
+                    });
+                });
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        // CSV Processing
+        function processCSV(file, meta) {
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const text = e.target.result;
+                const lines = text.split('\n').map(line => line.split(','));
+                
+                // Add CSV unique structural metadata
+                meta["Total Rows"] = lines.length;
+                meta["Columns (Row 1)"] = lines[0] ? lines[0].length : 0;
+                renderMetadata(meta);
+
+                // Build HTML Preview Table
+                if(lines.length > 0) {
+                    let tableHtml = `<table class="min-w-full divide-y divide-gray-200">`;
+                    
+                    // Header Row
+                    tableHtml += `<thead class="bg-gray-100"><tr>`;
+                    lines[0].forEach(cell => {
+                        tableHtml += `<th class="px-3 py-2 font-semibold text-gray-700">${cell.replace(/"/g, '')}</th>`;
+                    });
+                    tableHtml += `</tr></thead><tbody class="divide-y divide-gray-100 bg-white">`;
+
+                    // Data Rows (Limit to first 10 for preview performance)
+                    const previewRows = lines.slice(1, 11);
+                    previewRows.forEach(row => {
+                        if (row.length === 1 && row[0] === "") return; // Skip trailing empty rows
+                        tableHtml += `<tr>`;
+                        row.forEach(cell => {
+                            tableHtml += `<sub class="px-3 py-2 text-gray-600 border-b">${cell.replace(/"/g, '')}</sub>`;
+                        });
+                        tableHtml += `</tr>`;
+                    });
+
+                    tableHtml += `</tbody></table>`;
+                    if (lines.length > 11) {
+                        tableHtml += `<p class="text-xs text-gray-400 mt-2 text-center">Showing first 10 rows only</p>`;
+                    }
+                    
+                    csvPreviewTable.innerHTML = tableHtml;
+                    csvPreviewTable.classList.remove('hidden');
+                }
+            };
+            reader.readAsText(file);
+        }
+
+        // Image Processing
+        function processImage(file, meta) {
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                imagePreview.src = e.target.result;
+                imagePreview.classList.remove('hidden');
+
+                // Extract image dimension metadata
+                const img = new Image();
+                img.onload = function() {
+                    meta["Dimensions"] = `${this.width} x ${this.height} px`;
+                    meta["Aspect Ratio"] = (this.width / this.height).toFixed(2) + ":1";
+                    renderMetadata(meta);
+                };
+                img.src = e.target.result;
+            };
+            reader.readAsDataURL(file);
+        }
+    </script>
+</body>
+</html>
